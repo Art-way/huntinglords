@@ -1,0 +1,22 @@
+import type { ObjectId } from "mongodb";
+export type ContentStatus = "draft" | "published" | "scheduled";
+export type User = { _id?: ObjectId; id: string; email: string; name: string; passwordHash: string; createdAt: Date };
+export type Category = { _id?: ObjectId; id: string; name: string; slug: string; description: string; indexable: boolean };
+export type Post = { _id?: ObjectId; id: string; title: string; slug: string; excerpt: string; content: string; featuredImage: string | null; imageAlt: string; categoryId: string | null; status: ContentStatus; featured: boolean; seoTitle: string | null; seoDescription: string | null; canonicalUrl: string | null; publishedAt: Date | null; updatedAt: Date; readingMinutes: number; authorId: string | null; reviewedBy?: string | null; sources?: {title:string;url:string}[]; keyTakeaways?: string[]; faqs?: {question:string;answer:string}[] };
+export type Page = { _id?: ObjectId; id: string; title: string; slug: string; content: string; status: ContentStatus; seoTitle: string | null; seoDescription: string | null; updatedAt: Date };
+export type Session = { _id?: ObjectId; tokenHash: string; userId: string; expiresAt: Date };
+export type NavigationLink = { id: string; label: string; href: string; enabled: boolean; newTab: boolean };
+export type FooterColumn = { id: string; title: string; links: NavigationLink[] };
+export type SiteSettings = {
+  _id?: ObjectId;
+  key: "global";
+  siteName: string;
+  headerTagline: string;
+  footerDescription: string;
+  copyrightSuffix: string;
+  headerLinks: NavigationLink[];
+  footerColumns: FooterColumn[];
+  version: number;
+  updatedAt: Date;
+  updatedBy: string | null;
+};

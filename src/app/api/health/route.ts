@@ -1,0 +1,1 @@
+import {getDb} from "@/lib/db";export async function GET(){try{await (await getDb()).command({ping:1});return Response.json({status:"healthy",database:"mongodb"})}catch{return Response.json({status:"unhealthy",database:"mongodb"},{status:503})}}
