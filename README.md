@@ -4,7 +4,7 @@ Huntinglords is an independent deer-recovery publication built with Next.js 16, 
 
 ## Local development
 
-Install dependencies and create the initial administrator, categories and five launch articles:
+Install dependencies and create the initial administrator, categories and ten launch articles:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -19,6 +19,12 @@ pnpm dev:all
 ```
 
 The public site is available at `http://localhost:3000`; the dashboard is at `/admin/login`.
+
+## Importing a complete article from JSON
+
+Open **Dashboard → Posts → New post** (or any existing post) and use **Import article JSON** at the top of the form. Download the schema v1 template from the same panel, choose the completed `.json` file, review the validation preview, select an article when the file contains several, and press **Load into form**. The importer never saves or publishes automatically; the editor must review the populated form and press **Save content**.
+
+Schema v1 supports `title`, `slug`, `categorySlug`, `excerpt`, `content`, `status`, `featured`, `seoTitle`, `seoDescription`, `focusKeyword`, `canonicalUrl`, `publishedAt`, `reviewedBy`, `keyTakeaways`, `sources`, `faqs` and `imageAlt`. A file may contain one article at its root, an `article` object, or an `articles` array of up to 25 articles. Imported image files and remote featured-image URLs are deliberately ignored, so the featured image must be uploaded manually. HTML is sanitized on import and again when the post is saved.
 
 ## First deployment on an Ubuntu VPS
 
@@ -86,7 +92,7 @@ pnpm install --frozen-lockfile
 pnpm db:seed
 pnpm content:seed
 
-pnpm build
+pnpm build:vps
 
 mkdir -p .next/standalone/.next/static .next/standalone/public shared/uploads
 cp -a .next/static/. .next/standalone/.next/static/
@@ -96,7 +102,19 @@ sudo chown -R www-data:www-data shared
 sudo chmod 750 shared shared/uploads
 ```
 
-`pnpm content:seed` creates or updates the five launch articles in the new MongoDB database. The article text is stored in `scripts/seed-articles.ts`, and the launch images are stored in `public/images/articles`.
+`pnpm content:seed` creates or updates all ten launch articles in MongoDB. Articles 1–5 are stored in `scripts/seed-articles.ts`; articles 6–10 are stored in `content/articles-6-10.json`; all launch images are stored in `public/images/articles`.
+
+`pnpm db:seed` reads `.env.local` first and then `.env`. It refuses placeholder or short administrator passwords. Changing `ADMIN_PASSWORD` later does not alter an existing MongoDB password hash until `pnpm db:seed` is intentionally run again.
+
+### Building on a 1 GB VPS
+
+The running standalone application is lightweight, but a Next.js production build can briefly need more memory than a 1 GB VPS provides. This project limits Next.js build concurrency to one worker and provides a 768 MB Node.js heap cap. Create a 2 GB swap file once before building, or build the same commit on a larger machine and deploy the standalone output. With swap enabled, use:
+
+```bash
+pnpm build:vps
+```
+
+Do not place `shared/uploads`, MongoDB data or environment files inside `.next`; `.next` is generated output and may be replaced by every build.
 
 ### 5. Start the application with systemd
 
@@ -139,7 +157,8 @@ The health endpoint must return:
 cd /var/www/huntinglords
 git pull --ff-only
 pnpm install --frozen-lockfile
-pnpm build
+pnpm content:seed
+pnpm build:vps
 
 mkdir -p .next/standalone/.next/static .next/standalone/public
 cp -a .next/static/. .next/standalone/.next/static/
@@ -149,11 +168,11 @@ sudo systemctl restart huntinglords
 sudo systemctl status huntinglords --no-pager
 ```
 
-Do not rerun the seed commands during an ordinary update unless the seed content itself was intentionally changed.
+Run `pnpm content:seed` for this release because the tracked launch content now contains ten articles. On later updates, rerun seed commands only when the tracked seed content was intentionally changed.
 
 ## Article and database migration
 
-The five launch articles will appear on a fresh server after `pnpm content:seed` is run. MongoDB database files are intentionally excluded from Git.
+The ten launch articles and their optimized WebP images will appear on a fresh server after `pnpm content:seed` is run. MongoDB database files are intentionally excluded from Git.
 
 Content created or edited later through the dashboard exists only in MongoDB and will not move through Git. To transfer later dashboard content to another server, use `mongodump` on the old server and `mongorestore` on the new server. Back up `shared/uploads` at the same time so uploaded images are preserved.
 

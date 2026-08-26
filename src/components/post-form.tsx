@@ -2,6 +2,10 @@ import { savePost } from "@/app/admin/actions";
 import type { Category, Post } from "@/lib/models";
 import { Editor } from "./editor";
 import { StructuredArticleFields } from "./structured-article-fields";
+import { FeaturedImageField } from "./featured-image-field";
+import { SeoChecklist } from "./seo-checklist";
+import { SaveButton } from "./save-button";
+import { ArticleJsonImporter } from "./article-json-importer";
 
 type PostFormProps = {
   post?: Post;
@@ -12,6 +16,9 @@ export function PostForm({ post, categories }: PostFormProps) {
   return (
     <form action={savePost} className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_340px]">
       <input type="hidden" name="id" value={post?.id || ""} />
+      <div className="xl:col-span-2">
+        <ArticleJsonImporter categories={categories.map(category => ({ id: category.id, name: category.name, slug: category.slug }))} />
+      </div>
 
       <div className="grid min-w-0 gap-5">
         <label className="admin-label">
@@ -35,10 +42,10 @@ export function PostForm({ post, categories }: PostFormProps) {
           Excerpt
           <textarea className="field min-h-24" name="excerpt" defaultValue={post?.excerpt} required />
         </label>
-        <label className="admin-label">
-          Article body
+        <div className="admin-label">
+          <span>Article body</span>
           <Editor initial={post?.content} />
-        </label>
+        </div>
 
         <StructuredArticleFields
           initialKeyTakeaways={post?.keyTakeaways || []}
@@ -51,11 +58,15 @@ export function PostForm({ post, categories }: PostFormProps) {
           <div className="mt-5 grid gap-4">
             <label className="admin-label">
               SEO title <small className="font-normal text-slate-400">Aim for 50–60 characters</small>
-              <input className="field" name="seoTitle" defaultValue={post?.seoTitle || ""} />
+              <input className="field" name="seoTitle" defaultValue={post?.seoTitle || ""} maxLength={70} />
             </label>
             <label className="admin-label">
               Meta description <small className="font-normal text-slate-400">Aim for 140–160 characters</small>
-              <textarea className="field" name="seoDescription" defaultValue={post?.seoDescription || ""} />
+              <textarea className="field" name="seoDescription" defaultValue={post?.seoDescription || ""} maxLength={170} />
+            </label>
+            <label className="admin-label">
+              Primary search phrase <small className="font-normal text-slate-400">Internal planning field; it is not shown publicly</small>
+              <input className="field" name="focusKeyword" defaultValue={post?.focusKeyword || ""} maxLength={100} placeholder="e.g. how to blood track a deer" />
             </label>
             <label className="admin-label">
               Canonical URL
@@ -79,12 +90,12 @@ export function PostForm({ post, categories }: PostFormProps) {
             </label>
             <label className="admin-label">
               Schedule date
-              <input className="field" name="publishedAt" type="datetime-local" />
+              <input className="field" name="publishedAt" type="datetime-local" defaultValue={post?.publishedAt ? new Date(post.publishedAt.getTime() - post.publishedAt.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} />
             </label>
             <label className="flex gap-2 text-sm">
               <input type="checkbox" name="featured" defaultChecked={post?.featured} /> Feature on homepage
             </label>
-            <button className="btn btn-primary">Save content</button>
+            <SaveButton />
           </div>
         </div>
 
@@ -104,20 +115,8 @@ export function PostForm({ post, categories }: PostFormProps) {
           </p>
         </div>
 
-        <div className="card p-6">
-          <h3 className="font-black">Featured image</h3>
-          <p className="mt-2 text-xs leading-5 text-slate-500">
-            Use a sharp 16:10 landscape image. The alt text should describe what is visibly shown.
-          </p>
-          <label className="admin-label mt-4">
-            Image URL
-            <input className="field" name="featuredImage" defaultValue={post?.featuredImage || ""} placeholder="/images/articles/example.webp" />
-          </label>
-          <label className="admin-label mt-4">
-            Alt text
-            <textarea className="field min-h-20" name="imageAlt" defaultValue={post?.imageAlt || ""} />
-          </label>
-        </div>
+        <FeaturedImageField initialUrl={post?.featuredImage || ""} initialAlt={post?.imageAlt || ""} />
+        <SeoChecklist />
       </aside>
     </form>
   );

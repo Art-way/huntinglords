@@ -17,7 +17,7 @@ sudo systemctl status mongod --no-pager
 ```bash
 cd /var/www/huntinglords
 pnpm install --frozen-lockfile
-pnpm build
+pnpm build:vps
 
 mkdir -p .next/standalone/.next/static .next/standalone/public shared/uploads
 cp -a .next/static/. .next/standalone/.next/static/
@@ -35,6 +35,8 @@ The committed `.env` contains safe placeholders. Replace `AUTH_SECRET` and `ADMI
 pnpm db:seed
 pnpm content:seed
 ```
+
+`pnpm content:seed` is idempotent and publishes or updates the ten tracked launch articles. The low-memory build command limits Node.js to a 768 MB heap and Next.js to one build worker; a 2 GB swap file is still recommended on a 1 GB VPS.
 
 ## 4. Install the application service
 

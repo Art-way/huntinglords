@@ -9,6 +9,7 @@ import type { Category, Page, Post, SiteSettings, User } from "@/lib/models";
 import { createSession, getUser, logout } from "@/lib/auth";
 import { isAllowedNavigationHref } from "@/lib/site-settings";
 import { articleBasePath, safeCanonicalPath, slugify } from "@/lib/utils";
+import { articleTextContent, sanitizeArticleHtml } from "@/lib/article-html";
 
 const navigationLinkSchema = z.object({
   id: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "A navigation item has an invalid identifier."),
@@ -93,16 +94,91 @@ const scheduledDate = (value: FormDataEntryValue | null) => {
 export async function loginAction(formData:FormData){const email=String(formData.get("email")||"").toLowerCase();const pass=String(formData.get("password")||"");const user=await(await getDb()).collection<User>("users").findOne({email});if(!user||!await compare(pass,user.passwordHash))redirect("/admin/login?error=1");await createSession(user.id);redirect("/admin")}
 export async function logoutAction(){await logout();redirect("/admin/login")}
 
-export async function savePost(formData:FormData){
-  const user=await getUser();if(!user)redirect("/admin/login");
-  const db=await getDb();const id=String(formData.get("id")||"");const existing=id?await db.collection<Post>("posts").findOne({id}):null;const title=String(formData.get("title")||"");const slug=slugify(String(formData.get("slug")||title));const statusResult=contentStatusSchema.safeParse(String(formData.get("status")||"draft"));if(!statusResult.success)redirect("/admin/posts?error=invalid-status");const status:Post["status"]=statusResult.data;
-  const requestedDate=scheduledDate(formData.get("publishedAt"));if(status==="scheduled"&&(!requestedDate||requestedDate<=new Date()))redirect(`/admin/posts${id?`/${id}`:"/new"}?error=invalid-schedule`);const publishedAt=status==="published"?(existing?.status==="published"&&existing.publishedAt?existing.publishedAt:new Date()):status==="scheduled"?requestedDate:null;
-  const keyTakeaways=parsePostArray(formData,"keyTakeawaysJson",takeawaysSchema,existing?.keyTakeaways??[]);const sources=parsePostArray(formData,"sourcesJson",sourcesSchema,existing?.sources??[]);const faqs=parsePostArray(formData,"faqsJson",faqsSchema,existing?.faqs??[]);const reviewedBy=formData.has("reviewedBy")?plainText(formData.get("reviewedBy"),120)||null:existing?.reviewedBy??null;const canonicalInput=String(formData.get("canonicalUrl")||"").trim();const canonicalUrl=safeCanonicalPath(canonicalInput);if(canonicalInput&&!canonicalUrl)redirect(`/admin/posts${id?`/${id}`:"/new"}?error=invalid-canonical`);
-  const values:Omit<Post,"id">={title,slug,excerpt:String(formData.get("excerpt")||""),content:String(formData.get("content")||""),featuredImage:String(formData.get("featuredImage")||"")||null,imageAlt:String(formData.get("imageAlt")||""),categoryId:String(formData.get("categoryId")||"")||null,status,featured:formData.get("featured")==="on",seoTitle:String(formData.get("seoTitle")||"")||null,seoDescription:String(formData.get("seoDescription")||"")||null,canonicalUrl,publishedAt,readingMinutes:Math.max(1,Math.ceil(String(formData.get("content")||"").replace(/<[^>]*>/g," ").split(/\s+/).length/220)),updatedAt:new Date(),authorId:user.id,keyTakeaways,sources,faqs,reviewedBy};
-  if(id)await db.collection<Post>("posts").updateOne({id},{$set:values});else await db.collection<Post>("posts").insertOne({id:randomUUID(),...values});
-  const categoryId=values.categoryId;const category=categoryId?await db.collection<Category>("categories").findOne({id:categoryId}):null;const base=articleBasePath(category?.slug);
-  for(const path of ["/","/field-notes",base,`${base}/${slug}`,"/sitemap.xml"])revalidatePath(path);
-  if(existing?.slug&&existing.slug!==slug){for(const oldPath of [`/field-notes/${existing.slug}`,`/deer-recovery/${existing.slug}`,`/tracking-gear/${existing.slug}`,`/rifle-carry/${existing.slug}`])revalidatePath(oldPath)}
+export async function savePost(formData: FormData) {
+  const user = await getUser();
+  if (!user) redirect("/admin/login");
+
+  const db = await getDb();
+  const id = plainText(formData.get("id"), 80);
+  const editorPath = `/admin/posts${id ? `/${id}` : "/new"}`;
+  const existing = id ? await db.collection<Post>("posts").findOne({ id }) : null;
+  if (id && !existing) redirect("/admin/posts?error=not-found");
+
+  const title = plainText(formData.get("title"), 180);
+  const excerpt = plainText(formData.get("excerpt"), 500);
+  const slug = slugify(String(formData.get("slug") || title));
+  const content = sanitizeArticleHtml(String(formData.get("content") || ""));
+  const readableContent = articleTextContent(content);
+  if (title.length < 8 || excerpt.length < 40 || !slug || readableContent.length < 100) {
+    redirect(`${editorPath}?error=invalid-content`);
+  }
+
+  const statusResult = contentStatusSchema.safeParse(String(formData.get("status") || "draft"));
+  if (!statusResult.success) redirect(`${editorPath}?error=invalid-status`);
+  const status: Post["status"] = statusResult.data;
+  const requestedDate = scheduledDate(formData.get("publishedAt"));
+  if (status === "scheduled" && (!requestedDate || requestedDate <= new Date())) {
+    redirect(`${editorPath}?error=invalid-schedule`);
+  }
+  const publishedAt = status === "published"
+    ? existing?.status === "published" && existing.publishedAt ? existing.publishedAt : new Date()
+    : status === "scheduled" ? requestedDate : null;
+
+  const canonicalInput = String(formData.get("canonicalUrl") || "").trim();
+  const canonicalUrl = safeCanonicalPath(canonicalInput);
+  if (canonicalInput && !canonicalUrl) redirect(`${editorPath}?error=invalid-canonical`);
+
+  const categoryId = plainText(formData.get("categoryId"), 80) || null;
+  const category = categoryId ? await db.collection<Category>("categories").findOne({ id: categoryId }) : null;
+  if (categoryId && !category) redirect(`${editorPath}?error=invalid-category`);
+
+  const duplicate = await db.collection<Post>("posts").findOne({ slug, ...(id ? { id: { $ne: id } } : {}) }, { projection: { id: 1 } });
+  if (duplicate) redirect(`${editorPath}?error=duplicate-slug`);
+
+  const imageInput = String(formData.get("featuredImage") || "").trim();
+  const featuredImage = /^\/(?:uploads|images\/articles)\/[a-z0-9][a-z0-9_-]*\.webp$/i.test(imageInput) ? imageInput : null;
+  if (imageInput && !featuredImage) redirect(`${editorPath}?error=invalid-image`);
+  const imageAlt = plainText(formData.get("imageAlt"), 220);
+  if (featuredImage && imageAlt.length < 5) redirect(`${editorPath}?error=missing-image-alt`);
+
+  const keyTakeaways = parsePostArray(formData, "keyTakeawaysJson", takeawaysSchema, existing?.keyTakeaways ?? []);
+  const sources = parsePostArray(formData, "sourcesJson", sourcesSchema, existing?.sources ?? []);
+  const faqs = parsePostArray(formData, "faqsJson", faqsSchema, existing?.faqs ?? []);
+  const reviewedBy = formData.has("reviewedBy") ? plainText(formData.get("reviewedBy"), 120) || null : existing?.reviewedBy ?? null;
+  const wordCount = readableContent.split(/\s+/).filter(Boolean).length;
+
+  const values: Omit<Post, "id"> = {
+    title,
+    slug,
+    excerpt,
+    content,
+    featuredImage,
+    imageAlt,
+    categoryId,
+    status,
+    featured: formData.get("featured") === "on",
+    seoTitle: plainText(formData.get("seoTitle"), 70) || null,
+    seoDescription: plainText(formData.get("seoDescription"), 170) || null,
+    focusKeyword: plainText(formData.get("focusKeyword"), 100) || null,
+    canonicalUrl,
+    publishedAt,
+    readingMinutes: Math.max(1, Math.ceil(wordCount / 220)),
+    updatedAt: new Date(),
+    authorId: user.id,
+    keyTakeaways,
+    sources,
+    faqs,
+    reviewedBy,
+  };
+
+  if (id) await db.collection<Post>("posts").updateOne({ id }, { $set: values });
+  else await db.collection<Post>("posts").insertOne({ id: randomUUID(), ...values });
+
+  const base = articleBasePath(category?.slug);
+  for (const path of ["/", "/field-notes", base, `${base}/${slug}`, "/sitemap.xml"]) revalidatePath(path);
+  if (existing?.slug && existing.slug !== slug) {
+    for (const oldPath of [`/field-notes/${existing.slug}`, `/deer-recovery/${existing.slug}`, `/tracking-gear/${existing.slug}`, `/rifle-carry/${existing.slug}`]) revalidatePath(oldPath);
+  }
   redirect("/admin/posts?saved=1");
 }
 export async function deletePost(formData: FormData) {

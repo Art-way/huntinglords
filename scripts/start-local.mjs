@@ -4,6 +4,10 @@ import path from "node:path";
 
 const root = process.cwd();
 const standalone = path.join(root, ".next", "standalone");
+const configuredUploadDir = process.env.UPLOAD_DIR || "shared/uploads";
+const uploadDir = path.isAbsolute(configuredUploadDir)
+  ? configuredUploadDir
+  : path.join(root, configuredUploadDir);
 
 await mkdir(path.join(standalone, ".next", "static"), { recursive: true });
 await mkdir(path.join(standalone, "public"), { recursive: true });
@@ -18,7 +22,9 @@ await cp(path.join(root, "public"), path.join(standalone, "public"), {
 
 const server = spawn(process.execPath, [path.join(standalone, "server.js")], {
   cwd: standalone,
-  env: process.env,
+  // The standalone server runs from .next/standalone, while uploads must
+  // remain outside generated build output so rebuilds cannot remove them.
+  env: { ...process.env, UPLOAD_DIR: uploadDir },
   stdio: "inherit",
 });
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, ListChecks, MessageCircleQuestion, Plus, Trash2 } from "lucide-react";
+import { ARTICLE_IMPORT_EVENT, type ArticleImportEvent } from "@/lib/article-import-types";
 
 type Source = { title: string; url: string };
 type Faq = { question: string; answer: string };
@@ -57,6 +58,22 @@ export function StructuredArticleFields({
   const [faqs, setFaqs] = useState<FaqRow[]>(() =>
     initialFaqs.map((faq, index) => ({ id: `faq-${index}`, ...faq })),
   );
+
+  useEffect(() => {
+    const importArticle = (event: Event) => {
+      const article = (event as ArticleImportEvent).detail;
+      if (!article) return;
+      const stamp = Date.now();
+      takeawayCounter.current = article.keyTakeaways.length;
+      sourceCounter.current = article.sources.length;
+      faqCounter.current = article.faqs.length;
+      setTakeaways(article.keyTakeaways.map((value, index) => ({ id: `takeaway-import-${stamp}-${index}`, value })));
+      setSources(article.sources.map((source, index) => ({ id: `source-import-${stamp}-${index}`, ...source })));
+      setFaqs(article.faqs.map((faq, index) => ({ id: `faq-import-${stamp}-${index}`, ...faq })));
+    };
+    window.addEventListener(ARTICLE_IMPORT_EVENT, importArticle);
+    return () => window.removeEventListener(ARTICLE_IMPORT_EVENT, importArticle);
+  }, []);
 
   const keyTakeawaysJson = JSON.stringify(takeaways.map(row => row.value));
   const sourcesJson = JSON.stringify(sources.map(({ title, url }) => ({ title, url })));

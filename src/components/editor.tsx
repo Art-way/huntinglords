@@ -36,7 +36,8 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ARTICLE_IMPORT_EVENT, type ArticleImportEvent } from "@/lib/article-import-types";
 
 type EditorProps = {
   name?: string;
@@ -111,6 +112,7 @@ export function Editor({ name = "content", initial = "" }: EditorProps) {
   const [uploading, setUploading] = useState(false);
   const [, setSelectionVersion] = useState(0);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const contentInputRef = useRef<HTMLInputElement>(null);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -149,6 +151,24 @@ export function Editor({ name = "content", initial = "" }: EditorProps) {
     onUpdate: ({ editor: currentEditor }) => setHtml(currentEditor.getHTML()),
     onSelectionUpdate: () => setSelectionVersion((version) => version + 1),
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    const importArticle = (event: Event) => {
+      const article = (event as ArticleImportEvent).detail;
+      if (!article?.content) return;
+      editor.commands.setContent(article.content, { emitUpdate: true });
+      setHtml(editor.getHTML());
+      setMessage("Imported article HTML loaded and sanitized. Review the body before saving.");
+    };
+    window.addEventListener(ARTICLE_IMPORT_EVENT, importArticle);
+    return () => window.removeEventListener(ARTICLE_IMPORT_EVENT, importArticle);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    contentInputRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
+  }, [editor, html]);
 
   if (!editor) {
     return <div aria-label="Loading article editor" className="h-80 animate-pulse rounded-xl bg-slate-100" />;
@@ -344,7 +364,7 @@ export function Editor({ name = "content", initial = "" }: EditorProps) {
         {uploading ? <LoaderCircle aria-hidden="true" className="mr-1.5 inline animate-spin" size={14} /> : null}
         {message || "Tip: use Heading 2 and Heading 3 to keep the article hierarchy SEO-friendly."}
       </p>
-      <input type="hidden" name={name} value={html} />
+      <input ref={contentInputRef} type="hidden" name={name} value={html} />
 
       {linkOpen ? (
         <div className="border-t border-[#d8d4c8] bg-[#fbfaf6] p-4" role="dialog" aria-modal="false" aria-labelledby="editor-link-title">

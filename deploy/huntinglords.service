@@ -11,6 +11,7 @@ EnvironmentFile=/var/www/huntinglords/.env
 Environment=NODE_ENV=production
 Environment=HOSTNAME=127.0.0.1
 Environment=PORT=3000
+Environment=NODE_OPTIONS=--max-old-space-size=384
 ExecStart=/usr/bin/node /var/www/huntinglords/.next/standalone/server.js
 Restart=always
 RestartSec=5

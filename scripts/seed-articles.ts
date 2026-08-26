@@ -1,5 +1,9 @@
 import { randomUUID } from "crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { MongoClient } from "mongodb";
+import { articleTextContent, sanitizeArticleHtml } from "../src/lib/article-html";
+import "./load-env";
 
 const sources = {
   mass: {
@@ -461,35 +465,135 @@ const articles = [
   },
 ];
 
+type SeedArticle = {
+  slug: string;
+  title: string;
+  excerpt: string;
+  image: string;
+  alt: string;
+  seo: string;
+  desc: string;
+  take: string[];
+  faq: { question: string; answer: string }[];
+  sources: { title: string; url: string }[];
+  content: string;
+  categorySlug: string;
+  focusKeyword?: string | null;
+  canonicalUrl?: string | null;
+  reviewedBy?: string | null;
+};
+
+type ImportedArticle = {
+  schemaVersion: 1;
+  title: string;
+  slug: string;
+  categorySlug: string;
+  excerpt: string;
+  focusKeyword: string;
+  seoTitle: string;
+  seoDescription: string;
+  canonicalUrl: string;
+  reviewedBy?: string;
+  imageAlt: string;
+  keyTakeaways: string[];
+  faqs: { question: string; answer: string }[];
+  sources: { title: string; url: string }[];
+  content: string;
+};
+
+const generatedImageAlts: Record<string, string> = {
+  "lung-hit-deer": "Pink frothy blood droplets on wet autumn leaves beside a trail marker",
+  "liver-hit-deer": "Sparse dark red blood drops on oak leaves beside a trail marker",
+  "gut-shot-deer": "Hunter checking a map and GPS beside a marked recovery route in autumn woods",
+  "shoulder-muscle-hit-deer": "Two hunters carefully examining and marking sparse sign along a woodland trail",
+  "carry-rifle-while-blood-tracking": "Hunter using a flashlight while a rifle remains secured on a sling during tracking",
+};
+
+async function loadImportedArticles(): Promise<SeedArticle[]> {
+  const bundlePath = path.join(process.cwd(), "content", "articles-6-10.json");
+  const bundle = JSON.parse(await readFile(bundlePath, "utf8")) as {
+    schemaVersion?: number;
+    articles?: ImportedArticle[];
+  };
+
+  if (bundle.schemaVersion !== 1 || !Array.isArray(bundle.articles) || bundle.articles.length !== 5) {
+    throw new Error("content/articles-6-10.json must contain exactly five schema v1 articles");
+  }
+
+  const slugs = new Set<string>();
+  return bundle.articles.map((article) => {
+    if (article.schemaVersion !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.slug)) {
+      throw new Error(`Invalid imported article slug: ${article.slug || "(missing)"}`);
+    }
+    if (slugs.has(article.slug)) throw new Error(`Duplicate imported article slug: ${article.slug}`);
+    slugs.add(article.slug);
+
+    return {
+      slug: article.slug,
+      title: article.title,
+      excerpt: article.excerpt,
+      image: `/images/articles/${article.slug}.webp`,
+      alt: generatedImageAlts[article.slug] || article.imageAlt,
+      seo: article.seoTitle,
+      desc: article.seoDescription,
+      take: article.keyTakeaways,
+      faq: article.faqs,
+      sources: article.sources,
+      content: sanitizeArticleHtml(article.content),
+      categorySlug: article.categorySlug,
+      focusKeyword: article.focusKeyword,
+      canonicalUrl: article.canonicalUrl,
+      reviewedBy: article.reviewedBy?.trim() || null,
+    };
+  });
+}
+
 async function main() {
   const client = await new MongoClient(
     process.env.MONGODB_URI || "mongodb://127.0.0.1:27017",
   ).connect();
   const db = client.db(process.env.MONGODB_DB || "huntinglords");
-  const category = await db.collection("categories").findOne({ slug: "deer-recovery" });
-  if (!category) throw new Error("Run db:seed first");
+  const allArticles: SeedArticle[] = [
+    ...articles.map((article) => ({
+      ...article,
+      categorySlug: "deer-recovery",
+      focusKeyword: null,
+      canonicalUrl: `/deer-recovery/${article.slug}`,
+      reviewedBy: null,
+    })),
+    ...(await loadImportedArticles()),
+  ];
+  const categorySlugs = [...new Set(allArticles.map((article) => article.categorySlug))];
+  const categories = await db.collection("categories").find({ slug: { $in: categorySlugs } }).toArray();
+  const categoryBySlug = new Map(categories.map((category) => [category.slug, category]));
+  const missingCategories = categorySlugs.filter((slug) => !categoryBySlug.has(slug));
+  if (missingCategories.length) throw new Error(`Run db:seed first; missing categories: ${missingCategories.join(", ")}`);
 
   const user = await db.collection("users").findOne({
     email: (process.env.ADMIN_EMAIL || "admin@huntinglords.com").toLowerCase(),
   });
 
-  for (const [index, article] of articles.entries()) {
-    const now = new Date(Date.UTC(2026, 7, 13, 14, index));
-    const wordCount = article.content
-      .replace(/<[^>]*>/g, " ")
-      .trim()
-      .split(/\s+/).length;
+  for (const [index, article] of allArticles.entries()) {
+    const category = categoryBySlug.get(article.categorySlug)!;
+    const now = index < articles.length
+      ? new Date(Date.UTC(2026, 7, 13, 14, index))
+      : new Date(Date.UTC(2026, 7, 26, 6, index - articles.length));
+    const wordCount = articleTextContent(article.content).split(/\s+/).filter(Boolean).length;
 
     await db.collection("posts").updateOne(
       { slug: article.slug },
       {
         $set: {
-          ...article,
+          slug: article.slug,
+          title: article.title,
+          excerpt: article.excerpt,
+          content: article.content,
           featuredImage: article.image,
           imageAlt: article.alt,
           seoTitle: article.seo,
           seoDescription: article.desc,
-          canonicalUrl: `/deer-recovery/${article.slug}`,
+          focusKeyword: article.focusKeyword || null,
+          canonicalUrl: article.canonicalUrl || `/deer-recovery/${article.slug}`,
           categoryId: category.id,
           status: "published",
           featured: index < 3,
@@ -497,6 +601,7 @@ async function main() {
           updatedAt: now,
           readingMinutes: Math.max(5, Math.ceil(wordCount / 200)),
           authorId: user?.id || null,
+          reviewedBy: article.reviewedBy || null,
           keyTakeaways: article.take,
           faqs: article.faq,
           sources: article.sources,
@@ -513,7 +618,7 @@ async function main() {
     db.collection("posts").createIndex({ categoryId: 1, status: 1, publishedAt: -1 }),
   ]);
 
-  console.log(`Published ${articles.length} deer-recovery articles`);
+  console.log(`Published ${allArticles.length} launch articles`);
   await client.close();
 }
 
